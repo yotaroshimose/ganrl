@@ -1,8 +1,9 @@
-"""Torch module containing U-Net implementation."""
+"""Torch modules containing model architectures for adversarial segmentation."""
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torchvision.models import resnet34
 
 
 class DoubleConv(nn.Module):
@@ -171,3 +172,38 @@ class UNet(nn.Module):
         # Output
         logits: torch.Tensor = self.outc(y1)
         return logits
+
+
+class ResNet34Discriminator(nn.Module):
+    """ResNet34-based discriminator for adversarial training."""
+
+    def __init__(self, in_channels: int = 2) -> None:
+        """
+        Initialize ResNet34 discriminator.
+
+        Args:
+            in_channels: Number of input channels (noisy_image + segmentation concatenated)
+        """
+        super().__init__()
+        # Load pretrained ResNet34 and modify first conv layer for 2 channels
+        self.resnet = resnet34(pretrained=False)
+
+        # Replace first conv layer to accept in_channels instead of 3
+        self.resnet.conv1 = nn.Conv2d(
+            in_channels, 64, kernel_size=7, stride=2, padding=3, bias=False
+        )
+
+        # Replace final fc layer for binary classification (real vs fake)
+        self.resnet.fc = nn.Linear(self.resnet.fc.in_features, 1)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        Forward pass.
+
+        Args:
+            x: Concatenated input (noisy_image + segmentation) [B, 2, H, W]
+
+        Returns:
+            Discriminator logits [B, 1]
+        """
+        return self.resnet(x)
