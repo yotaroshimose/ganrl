@@ -13,14 +13,14 @@ from system2.lm import SegmentationModule
 
 
 def find_best_checkpoint(
-    checkpoint_dir: str, metric_name: str = "digits_0_6_val_iou"
+    checkpoint_dir: str, metric_name: str = "source_val_iou"
 ) -> str:
     """
     Find the best checkpoint in a directory.
 
     Args:
         checkpoint_dir: Directory containing checkpoints
-        metric_name: Name of metric in filename (e.g., "digits_0_6_val_iou")
+        metric_name: Name of metric in filename (e.g., "source_val_iou")
 
     Returns:
         Path to the best checkpoint
@@ -37,7 +37,7 @@ def find_best_checkpoint(
         )
 
     # Find checkpoint with highest IoU (from filename)
-    # Filename format: unet-epoch=XX-digits_0_6_val_iou=X.XXXX.ckpt
+    # Filename format: unet-epoch=XX-source_val_iou=X.XXXX.ckpt
     try:
         best_checkpoint: str = max(
             checkpoints,
@@ -56,7 +56,7 @@ def find_best_checkpoint(
 def load_best_checkpoint(
     checkpoint_dir: str,
     learning_rate: Optional[float] = None,
-    metric_name: str = "digits_0_6_val_iou",
+    metric_name: str = "source_val_iou",
 ) -> SegmentationModule:
     """
     Load the best model from checkpoint directory.
@@ -91,7 +91,7 @@ def create_trainer(
     callbacks: Optional[List[Callback]] = None,
     accelerator: str = "gpu",
     log_every_n_steps: int = 10,
-    checkpoint_metric: str = "digits_0_6/val_iou",
+    checkpoint_metric: str = "source/val_iou",
     checkpoint_mode: str = "max",
 ) -> L.Trainer:
     """

@@ -135,11 +135,11 @@ class SegmentationModule(L.LightningModule):
             accuracy: torch.Tensor = (preds == masks).float().mean()
             iou: torch.Tensor = self._compute_iou(preds, masks)
 
-        # Log metrics (with digits_0_6 prefix for clarity)
+        # Log metrics (source domain = training domain)
         self.log("train_g_loss", g_loss, prog_bar=True)
         self.log("train_d_loss", d_loss, prog_bar=True)
-        self.log("digits_0_6/train_accuracy", accuracy, prog_bar=True)
-        self.log("digits_0_6/train_iou", iou, prog_bar=True)
+        self.log("source/train_accuracy", accuracy, prog_bar=True)
+        self.log("source/train_iou", iou, prog_bar=True)
 
     def validation_step(
         self, batch: tuple[torch.Tensor, torch.Tensor, torch.Tensor], batch_idx: int
@@ -170,11 +170,11 @@ class SegmentationModule(L.LightningModule):
         accuracy: torch.Tensor = (preds == masks).float().mean()
         iou: torch.Tensor = self._compute_iou(preds, masks)
 
-        # Log metrics (with digits_0_6 prefix for clarity)
+        # Log metrics (source domain = validation domain)
         self.log("val_loss", loss, prog_bar=True)  # Keep for checkpoint monitoring
-        self.log("digits_0_6/val_loss", loss, prog_bar=False)
-        self.log("digits_0_6/val_accuracy", accuracy, prog_bar=True)
-        self.log("digits_0_6/val_iou", iou, prog_bar=True)
+        self.log("source/val_loss", loss, prog_bar=False)
+        self.log("source/val_accuracy", accuracy, prog_bar=True)
+        self.log("source/val_iou", iou, prog_bar=True)
 
         return loss
 

@@ -38,11 +38,11 @@ def main() -> None:
     finetune_checkpoint_dir: str = "checkpoints/finetune"
 
     print("=" * 70)
-    print("FINE-TUNING: Few-Shot Adaptation to Digits 7-9")
+    print("FINE-TUNING: Few-Shot Adaptation (Target Domain)")
     print("=" * 70)
 
     # Load pre-trained model
-    print("\n[Step 1] Loading pre-trained model from 0-6 training...")
+    print("\n[Step 1] Loading pre-trained model from source domain...")
     try:
         model: SegmentationModule = load_best_checkpoint(
             checkpoint_dir=pretrain_checkpoint_dir,
@@ -55,10 +55,10 @@ def main() -> None:
         return
 
     # Create few-shot fine-tuning dataset (4 samples × 3 digits = 12 total)
-    print(f"\n[Step 2] Creating few-shot dataset...")
-    print(f"  Samples per digit: {samples_per_digit}")
-    print(f"  Digits: 7, 8, 9")
-    print(f"  Total samples: {samples_per_digit * 3}")
+    print("\n[Step 2] Creating few-shot target dataset...")
+    print(f"  Samples per class: {samples_per_digit}")
+    print("  Classes: 7, 8, 9 (digits)")
+    print(f"  Total fine-tuning samples: {samples_per_digit * 3}")
 
     base_train_dataset = get_mnist_dataset(train=True, download=True, add_noise=False)
 
@@ -113,7 +113,7 @@ def main() -> None:
     # Setup WandB logger
     logger = WandbLogger(
         project="adversarial-segmentation",
-        name="finetune-7-9",
+        name="finetune-target",
         log_model=True,
         config={
             "stage": "finetune",
@@ -122,10 +122,11 @@ def main() -> None:
             "max_epochs": max_epochs,
             "noise_std": noise_std,
             "threshold": threshold,
-            "samples_per_digit": samples_per_digit,
+            "samples_per_class": samples_per_digit,
             "total_finetune_samples": len(finetune_dataset),
             "eval_samples": len(val_dataset_7_9),
-            "finetune_domain": "digits_7_9",
+            "source_domain": "MNIST digits 0-6",
+            "target_domain": "MNIST digits 7-9",
         },
     )
 
@@ -133,8 +134,8 @@ def main() -> None:
     print("\n" + "=" * 70)
     print("FINE-TUNING")
     print("=" * 70)
-    print(f"Training on: {len(finetune_dataset)} samples (4 per digit: 7, 8, 9)")
-    print(f"Validating on: {len(val_dataset_7_9)} samples (full 7-9 test set)")
+    print(f"Training on: {len(finetune_dataset)} samples (4 per class: 7, 8, 9)")
+    print(f"Validating on: {len(val_dataset_7_9)} samples (full target test set)")
     print(f"Learning rate: {learning_rate} (10x lower than pre-training)")
 
     best_checkpoint, best_metrics = train_adversarial_model(
@@ -157,11 +158,11 @@ def main() -> None:
     print("\n" + "=" * 70)
     print("SUMMARY")
     print("=" * 70)
-    print(f"Pre-training: Full 0-6 dataset (~42,000 samples)")
+    print(f"Pre-training: Full source dataset (~42,000 samples)")
     print(f"Fine-tuning: 12 samples (4×7, 4×8, 4×9)")
-    print(f"Evaluation: Full 7-9 test set (~3,000 samples)")
+    print(f"Evaluation: Full target test set (~3,000 samples)")
     print("\nCheck WandB for detailed metrics and visualizations:")
-    print("  - Compare digits_7_9_baseline (pre-training) vs val (fine-tuning)")
+    print("  - Compare target_baseline (pre-training) vs val (fine-tuning)")
     print("  - View segmentation quality improvements")
 
     # Finish wandb

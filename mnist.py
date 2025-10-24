@@ -2,7 +2,7 @@ from typing import List, Optional, Tuple
 
 import matplotlib.pyplot as plt
 import torch
-from torch.utils.data import DataLoader, Dataset, Subset
+from torch.utils.data import DataLoader, Dataset
 from torchvision import datasets, transforms
 
 

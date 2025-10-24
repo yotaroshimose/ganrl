@@ -114,12 +114,12 @@ class SegmentationVisualizationCallback(Callback):
 
 
 class DomainEvaluationCallback(Callback):
-    """Callback to evaluate on a separate domain dataset (e.g., 7-9 digits) during training on another domain (e.g., 0-6 digits)."""
+    """Callback to evaluate on target domain during training on source domain."""
 
     def __init__(
         self,
         eval_dataloader: DataLoader,
-        domain_name: str = "target_domain",
+        domain_name: str = "target",
         num_vis_samples: int = 8,
         eval_frequency: int = 1,
     ) -> None:
@@ -127,8 +127,8 @@ class DomainEvaluationCallback(Callback):
         Initialize domain evaluation callback.
 
         Args:
-            eval_dataloader: DataLoader for the evaluation domain (e.g., 7-9 digits)
-            domain_name: Name for logging (e.g., "digits_7_9", "target_domain")
+            eval_dataloader: DataLoader for the target domain
+            domain_name: Name for logging (default: "target")
             num_vis_samples: Number of samples to visualize
             eval_frequency: Evaluate every N epochs (default: 1 = every epoch)
         """

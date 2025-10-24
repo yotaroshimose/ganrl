@@ -26,19 +26,19 @@ def main() -> None:
     learning_rate: float = 1e-3
     max_epochs: int = 50
     base_channels: int = 64
-    noise_std: float = 1.0
+    noise_std: float = 3.0
     threshold: float = 0.5
     checkpoint_dir: str = "checkpoints/pretrain"
 
     print("=" * 70)
-    print("PRE-TRAINING: Adversarial Segmentation on Digits 0-6")
+    print("PRE-TRAINING: Adversarial Segmentation (Source Domain)")
     print("=" * 70)
 
     # Create datasets
     print("\nCreating datasets...")
-    print("  Training: Digits 0-6 (full training set)")
-    print("  Validation: Digits 0-6 (full test set)")
-    print("  Evaluation: Digits 7-9 (baseline performance)")
+    print("  Source Training: Digits 0-6 (full training set)")
+    print("  Source Validation: Digits 0-6 (full test set)")
+    print("  Target Evaluation: Digits 7-9 (baseline performance)")
 
     # Training datasets (0-6 full, 7-9 for evaluation only)
     train_dataset_0_6, _ = create_split_datasets(
@@ -59,9 +59,9 @@ def main() -> None:
     )
 
     print("\n[Datasets Created]")
-    print(f"  Training (0-6): {len(train_dataset_0_6)} samples")
-    print(f"  Validation (0-6): {len(val_dataset_0_6)} samples")
-    print(f"  Evaluation (7-9): {len(val_dataset_7_9_full)} samples")
+    print(f"  Source Training: {len(train_dataset_0_6)} samples")
+    print(f"  Source Validation: {len(val_dataset_0_6)} samples")
+    print(f"  Target Evaluation: {len(val_dataset_7_9_full)} samples")
 
     # Create dataloaders
     print(f"\nCreating dataloaders (batch_size={batch_size})...")
@@ -91,7 +91,7 @@ def main() -> None:
     # Setup WandB logger
     logger = WandbLogger(
         project="adversarial-segmentation",
-        name="pretrain-0-6",
+        name="pretrain-source",
         log_model=True,
         config={
             "stage": "pretrain",
@@ -101,8 +101,8 @@ def main() -> None:
             "base_channels": base_channels,
             "noise_std": noise_std,
             "threshold": threshold,
-            "train_domain": "digits_0_6",
-            "eval_domain": "digits_7_9",
+            "source_domain": "MNIST digits 0-6",
+            "target_domain": "MNIST digits 7-9",
         },
     )
 
@@ -115,8 +115,8 @@ def main() -> None:
         model=model,
         train_loader=train_loader,
         val_loader=val_loader,
-        eval_loader=eval_7_9_loader,  # Evaluate on 7-9 to track baseline
-        eval_domain_name="digits_7_9_baseline",
+        eval_loader=eval_7_9_loader,  # Evaluate on target domain
+        eval_domain_name="target_baseline",
         max_epochs=max_epochs,
         checkpoint_dir=checkpoint_dir,
         logger=logger,
