@@ -76,7 +76,7 @@ class BinaryDigitClassifier(nn.Module):
         return x
 
     @classmethod
-    def load_from_pretrained_checkpoint(
+    def from_classifier_checkpoint(
         cls, checkpoint_path: str
     ) -> "BinaryDigitClassifier":
         """

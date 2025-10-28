@@ -59,7 +59,7 @@ class GANDigit5Module(L.LightningModule):
                 raise ValueError(
                     "Must provide either discriminator or classifier_checkpoint"
                 )
-            self.discriminator = BinaryDigitClassifier.load_from_pretrained_checkpoint(
+            self.discriminator = BinaryDigitClassifier.from_classifier_checkpoint(
                 classifier_checkpoint
             )
         else:
