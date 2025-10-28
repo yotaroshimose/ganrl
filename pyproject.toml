@@ -1,3 +1,7 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
 [project]
 name = "system2"
 version = "0.1.0"
@@ -5,6 +9,7 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "diffusers>=0.35.2",
     "kaggle>=1.7.4.5",
     "lightning>=2.5.5",
     "matplotlib>=3.10.7",
@@ -12,3 +17,6 @@ dependencies = [
     "torchvision>=0.24.0",
     "wandb>=0.22.2",
 ]
+
+[tool.hatch.build.targets.wheel]
+packages = ["shared", "nomse", "system2"]

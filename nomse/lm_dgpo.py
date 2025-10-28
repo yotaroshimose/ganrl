@@ -1,0 +1,343 @@
+"""Lightning module for DGPO (Denoising Guided Policy Optimization)."""
+
+import copy
+
+import lightning as L
+import torch
+import torch.nn.functional as F
+
+from nomse.lm_diffuse import DiffusionModule
+from nomse.lm_gan_digit5 import GANDigit5Module
+
+
+class DGPOModule(L.LightningModule):
+    """
+    DGPO Lightning module for RL-based diffusion training.
+
+    Uses reinforcement learning to train diffusion model to generate digit 5
+    that fools the GAN discriminator (reward function).
+
+    Key components:
+    - Reference model: Frozen pre-trained diffusion model (baseline)
+    - Online model: Trainable diffusion model (policy being optimized)
+    - Reward model: Frozen GAN discriminator (evaluates quality)
+    """
+
+    def __init__(
+        self,
+        diffusion_checkpoint: str,
+        gan_checkpoint: str,
+        learning_rate: float = 1e-5,
+        num_sampling_steps: int = 250,
+        batch_size: int = 128,
+        num_gen_steps: int = 10,
+        t_min: int = 700,
+        t_max: int = 1000,
+        beta: float = 100.0,
+    ) -> None:
+        """
+        Initialize DGPO module.
+
+        Args:
+            diffusion_checkpoint: Path to pre-trained diffusion model checkpoint
+            gan_checkpoint: Path to pre-trained GAN checkpoint (for discriminator)
+            learning_rate: Learning rate for online model optimization
+            num_sampling_steps: Number of denoising steps for generation (validation)
+            batch_size: Batch size for sample generation
+            num_gen_steps: Number of steps for fast generation during training
+            t_min: Minimum timestep for noise addition (default: 700)
+            t_max: Maximum timestep for noise addition (default: 1000)
+            beta: Temperature parameter for sigmoid scaling (default: 100.0)
+        """
+        super().__init__()
+        self.save_hyperparameters()
+
+        print("=" * 60)
+        print("Initializing DGPO Module")
+        print("=" * 60)
+
+        # Load diffusion model
+        print("\n1. Loading diffusion model...")
+        print(f"   Checkpoint: {diffusion_checkpoint}")
+        loaded_model = DiffusionModule.load_from_checkpoint(diffusion_checkpoint)
+        print("   ✓ Diffusion model loaded")
+
+        # Create trainable online diffusion model (copy BEFORE freezing)
+        print("\n2. Creating online diffusion model (TRAINABLE)...")
+        self.online_model = copy.deepcopy(loaded_model)
+        self.online_model.train()
+        # Ensure all parameters require gradients
+        for param in self.online_model.parameters():
+            param.requires_grad = True
+        print("   ✓ Online model created as trainable copy")
+
+        # Create frozen reference diffusion model
+        print("\n3. Creating reference diffusion model (FROZEN)...")
+        self.reference_model = loaded_model
+        self.reference_model.eval()
+        self.reference_model.freeze()
+        print("   ✓ Reference model frozen")
+
+        # Load frozen GAN discriminator as reward function
+        print("\n4. Loading GAN discriminator as reward function (FROZEN)...")
+        print(f"   Checkpoint: {gan_checkpoint}")
+        gan_module = GANDigit5Module.load_from_checkpoint(gan_checkpoint)
+        self.reward_model = gan_module.discriminator
+        self.reward_model.eval()
+        self.reward_model.freeze()
+        print("   ✓ Reward model (GAN discriminator) loaded and frozen")
+
+        # Hyperparameters
+        self.learning_rate = learning_rate
+        self.num_sampling_steps = num_sampling_steps
+        self.batch_size = batch_size
+        self.num_gen_steps = num_gen_steps
+        self.t_min = t_min
+        self.t_max = t_max
+        self.beta = beta
+
+        print("\n" + "=" * 60)
+        print("DGPO Module Initialized Successfully")
+        print("=" * 60)
+        print("\nConfiguration:")
+        print(f"  Learning rate: {learning_rate}")
+        print(f"  Sampling steps (val): {num_sampling_steps}")
+        print(f"  Generation steps (train): {num_gen_steps}")
+        print(f"  Batch size: {batch_size}")
+        print(f"  Timestep range: [{t_min}, {t_max})")
+        print(f"  Beta (sigmoid scale): {beta}")
+        print("\nModel Status:")
+        print("  Reference model: FROZEN ❄️")
+        print("  Online model: TRAINABLE 🔥")
+        print("  Reward model: FROZEN ❄️")
+        print("=" * 60 + "\n")
+
+    def compute_reward(self, samples: torch.Tensor) -> torch.Tensor:
+        """
+        Compute reward for generated samples using GAN discriminator.
+
+        The discriminator outputs binary logits [fake, real].
+        Higher probability of "real" = higher reward.
+
+        Args:
+            samples: Generated images [B, 1, 28, 28]
+
+        Returns:
+            Rewards [B] - probability of being classified as "real" digit 5
+        """
+        with torch.no_grad():
+            # Discriminator outputs [B, 2] logits: [fake_logit, real_logit]
+            logits = self.reward_model(samples)
+
+            # Convert to probabilities
+            probs = F.softmax(logits, dim=1)
+
+            # Reward = probability of "real" class (index 1)
+            reward = probs[:, 1]
+
+        return reward
+
+    def generate_samples(
+        self,
+        batch_size: int | None = None,
+        use_online: bool = True,
+        num_steps: int | None = None,
+    ) -> torch.Tensor:
+        """
+        Generate samples from online or reference model.
+
+        Args:
+            batch_size: Number of samples to generate (defaults to self.batch_size)
+            use_online: If True, use online model; otherwise use reference model
+            num_steps: Number of denoising steps (defaults to model's num_sampling_steps)
+
+        Returns:
+            Generated samples [B, 1, 28, 28]
+        """
+        if batch_size is None:
+            batch_size = self.batch_size
+
+        model = self.online_model if use_online else self.reference_model
+
+        if num_steps is None:
+            num_steps = model.num_sampling_steps
+
+        # Generate samples using specified number of steps
+        with torch.no_grad() if not use_online else torch.enable_grad():
+            samples = model.ddpm.sample(
+                shape=(batch_size, 1, 28, 28),
+                device=self.device,
+                num_steps=num_steps,
+            )
+
+        return samples
+
+    def training_step(self, batch: torch.Tensor, batch_idx: int) -> torch.Tensor:
+        """
+        Training step for DGPO.
+
+        Algorithm:
+        1. Generate samples with online model (fast, 10 steps)
+        2. Compute rewards from discriminator
+        3. Calculate advantage (normalize by mean/std)
+        4. Split into positive/negative samples
+        5. Sample ONE timestep t for entire batch
+        6. Add SAME noise to all samples (forward diffusion)
+        7. Predict noise with online and reference models
+        8. Compute MSE loss with sign flip for negative samples
+        9. Return mean loss
+
+        Args:
+            batch: Dummy batch from dataloader
+            batch_idx: Batch index
+
+        Returns:
+            Loss tensor
+        """
+        # 1. Get batch size (group size)
+        if isinstance(batch, torch.Tensor):
+            batch_size = batch.size(0)
+        else:
+            batch_size = self.batch_size
+
+        # 2. Generate samples with online model (10 steps for speed)
+        # Note: Samples are generated without gradients (RL doesn't backprop through sampling)
+        with torch.no_grad():
+            samples = self.generate_samples(
+                batch_size=batch_size,
+                use_online=True,
+                num_steps=self.num_gen_steps,
+            )
+
+        # 3. Compute rewards (no grad)
+        rewards = self.compute_reward(samples)
+
+        # 4. Calculate advantage (normalize by group mean/std)
+        advantage = (rewards - rewards.mean()) / (rewards.std() + 1e-8)
+
+        # 5. Split into positive and negative
+        positive_mask = advantage > 0
+
+        # 6. Sample ONE timestep t for entire batch
+        t = torch.randint(self.t_min, self.t_max, (1,), device=self.device).item()
+        t_batch = torch.full((batch_size,), t, device=self.device, dtype=torch.long)
+
+        # 7. Add SAME noise to all samples (forward diffusion)
+        noise = torch.randn_like(samples)
+        noisy_samples = self.online_model.ddpm.add_noise(samples, noise, t_batch)
+
+        # 8. Predict noise with both models
+        # Online model (trainable)
+        online_noise_pred = self.online_model.ddpm(noisy_samples, t_batch)
+
+        # Reference model (frozen)
+        with torch.no_grad():
+            reference_noise_pred = self.reference_model.ddpm(noisy_samples, t_batch)
+
+        # 9. Compute MSE per sample
+        online_mse = F.mse_loss(online_noise_pred, noise, reduction="none")
+        online_mse = online_mse.mean(dim=[1, 2, 3])  # [batch_size]
+
+        reference_mse = F.mse_loss(reference_noise_pred, noise, reduction="none")
+        reference_mse = reference_mse.mean(dim=[1, 2, 3])  # [batch_size]
+
+        # 10. Compute weighted log-sigmoid loss
+        # Compute MSE difference
+        mse_diff = online_mse - reference_mse  # [batch_size]
+
+        # Weight by absolute advantage
+        advantage_weight = torch.abs(advantage)  # [batch_size]
+        weighted_diff = advantage_weight * mse_diff  # [batch_size]
+
+        # Scale by beta before sigmoid
+        scaled_diff = self.beta * weighted_diff  # [batch_size]
+
+        # Split by advantage sign
+        # positive_mask already computed above (advantage > 0)
+        negative_mask = advantage <= 0
+
+        # Compute log-sigmoid for positive samples
+        positive_scaled = scaled_diff[positive_mask]
+        positive_log_sigmoid = torch.log(torch.sigmoid(positive_scaled))
+        positive_sum = positive_log_sigmoid.sum()
+
+        # Compute log-sigmoid for negative samples
+        negative_scaled = scaled_diff[negative_mask]
+        negative_log_sigmoid = torch.log(torch.sigmoid(negative_scaled))
+        negative_sum = negative_log_sigmoid.sum()
+
+        # Final loss (normalized by batch size)
+        loss = (positive_sum - negative_sum) / batch_size
+
+        # Logging
+        self.log("train_loss", loss, prog_bar=True)
+        self.log("train_reward", rewards.mean(), prog_bar=True)
+        self.log("train_reward_std", rewards.std(), prog_bar=False)
+        self.log("train_advantage_mean", advantage.mean(), prog_bar=False)
+        self.log("train_advantage_weight_mean", advantage_weight.mean(), prog_bar=False)
+        self.log("train_positive_ratio", positive_mask.float().mean(), prog_bar=False)
+        self.log("train_positive_sum", positive_sum, prog_bar=False)
+        self.log("train_negative_sum", negative_sum, prog_bar=False)
+        self.log("train_online_mse", online_mse.mean(), prog_bar=False)
+        self.log("train_reference_mse", reference_mse.mean(), prog_bar=False)
+        self.log("train_mse_diff_mean", mse_diff.mean(), prog_bar=False)
+        self.log("train_timestep", float(t), prog_bar=False)
+
+        return loss
+
+    def validation_step(self, batch: torch.Tensor, batch_idx: int) -> None:
+        """
+        Validation step - generate samples and evaluate reward.
+
+        Uses full sampling steps (num_sampling_steps) for high quality generation.
+
+        Args:
+            batch: Dummy batch (not used)
+            batch_idx: Batch index
+        """
+        # Get batch size
+        if isinstance(batch, torch.Tensor):
+            batch_size = batch.size(0)
+        else:
+            batch_size = self.batch_size
+
+        # Generate samples from online model (full steps for quality)
+        samples = self.generate_samples(
+            batch_size=batch_size,
+            use_online=True,
+            num_steps=self.num_sampling_steps,
+        )
+
+        # Compute reward
+        rewards = self.compute_reward(samples)
+
+        # Log metrics
+        self.log("val_reward", rewards.mean(), prog_bar=True)
+        self.log("val_reward_std", rewards.std(), prog_bar=False)
+        self.log("val_reward_min", rewards.min(), prog_bar=False)
+        self.log("val_reward_max", rewards.max(), prog_bar=False)
+
+        # Also generate from reference model for comparison
+        reference_samples = self.generate_samples(
+            batch_size=batch_size,
+            use_online=False,
+            num_steps=self.num_sampling_steps,
+        )
+        reference_rewards = self.compute_reward(reference_samples)
+        self.log("val_reward_reference", reference_rewards.mean(), prog_bar=False)
+
+    def configure_optimizers(self) -> torch.optim.Optimizer:
+        """
+        Configure optimizer for online model.
+
+        Only optimizes the online model parameters.
+        Reference and reward models are frozen.
+
+        Returns:
+            Adam optimizer
+        """
+        optimizer = torch.optim.Adam(
+            self.online_model.parameters(),
+            lr=self.learning_rate,
+        )
+        return optimizer
