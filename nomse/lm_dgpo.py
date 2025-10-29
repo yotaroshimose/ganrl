@@ -7,7 +7,7 @@ import torch
 import torch.nn.functional as F
 
 from nomse.lm_diffuse import DiffusionModule
-from nomse.lm_gan_digit5 import GANDigit5Module
+from nomse.lm_discriminator_digit5 import DiscriminatorDigit5Module
 
 
 class DGPOModule(L.LightningModule):
@@ -15,18 +15,18 @@ class DGPOModule(L.LightningModule):
     DGPO Lightning module for RL-based diffusion training.
 
     Uses reinforcement learning to train diffusion model to generate digit 5
-    that fools the GAN discriminator (reward function).
+    using a discriminator as reward function.
 
     Key components:
     - Reference model: Frozen pre-trained diffusion model (baseline)
     - Online model: Trainable diffusion model (policy being optimized)
-    - Reward model: Frozen GAN discriminator (evaluates quality)
+    - Reward model: Frozen discriminator (evaluates quality of digit 5)
     """
 
     def __init__(
         self,
         diffusion_checkpoint: str,
-        gan_checkpoint: str,
+        discriminator_checkpoint: str,
         learning_rate: float = 1e-5,
         num_sampling_steps: int = 250,
         batch_size: int = 128,
@@ -40,7 +40,7 @@ class DGPOModule(L.LightningModule):
 
         Args:
             diffusion_checkpoint: Path to pre-trained diffusion model checkpoint
-            gan_checkpoint: Path to pre-trained GAN checkpoint (for discriminator)
+            discriminator_checkpoint: Path to trained discriminator checkpoint (for reward)
             learning_rate: Learning rate for online model optimization
             num_sampling_steps: Number of denoising steps for generation (validation)
             batch_size: Batch size for sample generation
@@ -78,14 +78,14 @@ class DGPOModule(L.LightningModule):
         self.reference_model.freeze()
         print("   ✓ Reference model frozen")
 
-        # Load frozen GAN discriminator as reward function
-        print("\n4. Loading GAN discriminator as reward function (FROZEN)...")
-        print(f"   Checkpoint: {gan_checkpoint}")
-        gan_module = GANDigit5Module.load_from_checkpoint(gan_checkpoint)
-        self.reward_model = gan_module.discriminator
+        # Load frozen discriminator as reward function
+        print("\n4. Loading discriminator as reward function (FROZEN)...")
+        print(f"   Checkpoint: {discriminator_checkpoint}")
+        disc_module = DiscriminatorDigit5Module.load_from_checkpoint(discriminator_checkpoint)
+        self.reward_model = disc_module.discriminator
         self.reward_model.eval()
         self.reward_model.freeze()
-        print("   ✓ Reward model (GAN discriminator) loaded and frozen")
+        print("   ✓ Reward model (discriminator) loaded and frozen")
 
         # Hyperparameters
         self.learning_rate = learning_rate
@@ -114,10 +114,10 @@ class DGPOModule(L.LightningModule):
 
     def compute_reward(self, samples: torch.Tensor) -> torch.Tensor:
         """
-        Compute reward for generated samples using GAN discriminator.
+        Compute reward for generated samples using discriminator.
 
         The discriminator outputs binary logits [fake, real].
-        Higher probability of "real" = higher reward.
+        Higher probability of "real" (digit 5) = higher reward.
 
         Args:
             samples: Generated images [B, 1, 28, 28]

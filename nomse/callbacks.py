@@ -10,6 +10,7 @@ from nomse.lm import GANModule
 from nomse.lm_flow import FlowMatchingModule
 from nomse.lm_diffuse import DiffusionModule
 from nomse.lm_dgpo import DGPOModule
+from nomse.lm_discriminator_digit5 import DiscriminatorDigit5Module
 
 
 class GANVisualizationCallback(Callback):
@@ -447,6 +448,252 @@ class DGPOProgressVisualizationCallback(Callback):
                         reference_grid,
                         caption=f"Reference (Epoch {trainer.current_epoch}) | Mean Reward: {reference_rewards.mean():.4f}",
                     ),
+                    "epoch": trainer.current_epoch,
+                }
+            )
+
+        pl_module.train()
+
+
+class DiscriminatorDigitTestCallback(Callback):
+    """Callback to test discriminator on all MNIST digits (0-9) to detect confusion."""
+
+    def __init__(self, num_samples_per_digit: int = 100) -> None:
+        """
+        Initialize discriminator digit test callback.
+
+        Args:
+            num_samples_per_digit: Number of samples to test per digit
+        """
+        super().__init__()
+        self.num_samples_per_digit = num_samples_per_digit
+        self.test_data_loaded = False
+        self.digit_samples = {}
+
+    def on_validation_epoch_end(
+        self, trainer: L.Trainer, pl_module: L.LightningModule
+    ) -> None:
+        """
+        Test discriminator on all digits and log per-digit statistics.
+
+        Args:
+            trainer: Lightning trainer
+            pl_module: Lightning module (should be GANDigit5Module)
+        """
+        # Only works with GANDigit5Module
+        from nomse.lm_gan_digit5 import GANDigit5Module
+        if not isinstance(pl_module, GANDigit5Module):
+            return
+
+        # Load test data once
+        if not self.test_data_loaded:
+            self._load_digit_samples()
+            self.test_data_loaded = True
+
+        pl_module.eval()
+
+        # Test discriminator on each digit
+        digit_results = {}
+
+        with torch.no_grad():
+            for digit in range(10):
+                if digit not in self.digit_samples:
+                    continue
+
+                # Get samples for this digit
+                samples = self.digit_samples[digit].to(pl_module.device)
+
+                # Get discriminator predictions
+                logits = pl_module.discriminator(samples)
+                probs = torch.softmax(logits, dim=1)
+
+                # Probability of "real" (class 1)
+                prob_real = probs[:, 1].mean().item()
+                prob_fake = probs[:, 0].mean().item()
+
+                # Predicted class
+                preds = torch.argmax(logits, dim=1)
+                classified_as_real = (preds == 1).float().mean().item()
+
+                digit_results[digit] = {
+                    'prob_real': prob_real,
+                    'prob_fake': prob_fake,
+                    'classified_as_real': classified_as_real,
+                }
+
+        # Find which non-5 digit has highest "real" probability
+        non5_digits = [d for d in range(10) if d != 5 and d in digit_results]
+        if non5_digits:
+            max_confused_digit = max(non5_digits, key=lambda d: digit_results[d]['prob_real'])
+            max_confusion_prob = digit_results[max_confused_digit]['prob_real']
+        else:
+            max_confused_digit = -1
+            max_confusion_prob = 0.0
+
+        # Log to wandb
+        if trainer.logger is not None and hasattr(trainer.logger, "experiment"):
+            log_dict = {
+                "epoch": trainer.current_epoch,
+                "discriminator_test/most_confused_digit": max_confused_digit,
+                "discriminator_test/max_confusion_prob_real": max_confusion_prob,
+            }
+
+            # Log per-digit metrics
+            for digit, results in digit_results.items():
+                log_dict[f"discriminator_test/digit_{digit}_prob_real"] = results['prob_real']
+                log_dict[f"discriminator_test/digit_{digit}_prob_fake"] = results['prob_fake']
+                log_dict[f"discriminator_test/digit_{digit}_classified_as_real"] = results['classified_as_real']
+
+            trainer.logger.experiment.log(log_dict)  # type: ignore
+
+        # Print summary
+        if trainer.current_epoch % 10 == 0 or trainer.current_epoch == 0:
+            print("\n" + "=" * 60)
+            print("DISCRIMINATOR DIGIT TEST RESULTS")
+            print("=" * 60)
+            for digit in sorted(digit_results.keys()):
+                results = digit_results[digit]
+                marker = " ⭐ TARGET" if digit == 5 else ""
+                if digit != 5 and results['prob_real'] > 0.5:
+                    marker = " ⚠️ CONFUSED!"
+                print(f"Digit {digit}: P(real)={results['prob_real']:.4f}, "
+                      f"P(fake)={results['prob_fake']:.4f}, "
+                      f"Classified as real: {results['classified_as_real']*100:.1f}%{marker}")
+            print("=" * 60)
+            if max_confused_digit != -1 and max_confused_digit != 5:
+                print(f"⚠️  Most confused non-5 digit: {max_confused_digit} "
+                      f"(P(real)={max_confusion_prob:.4f})")
+                print("=" * 60)
+            print()
+
+        pl_module.train()
+
+    def _load_digit_samples(self) -> None:
+        """Load sample images for each digit (0-9)."""
+        from torchvision import datasets, transforms
+
+        print("\n📊 Loading test samples for all digits (0-9)...")
+
+        transform = transforms.Compose([
+            transforms.ToTensor(),
+            transforms.Normalize((0.1307,), (0.3081,))
+        ])
+
+        mnist_test = datasets.MNIST(
+            root='./data',
+            train=False,
+            download=True,
+            transform=transform
+        )
+
+        # Collect samples per digit
+        digit_samples_list = {i: [] for i in range(10)}
+
+        for img, label in mnist_test:
+            label_int = label.item() if isinstance(label, torch.Tensor) else label
+            if len(digit_samples_list[label_int]) < self.num_samples_per_digit:
+                digit_samples_list[label_int].append(img)
+
+            # Check if we have enough samples for all digits
+            if all(len(samples) >= self.num_samples_per_digit
+                   for samples in digit_samples_list.values()):
+                break
+
+        # Convert to tensors
+        for digit, samples in digit_samples_list.items():
+            if samples:
+                self.digit_samples[digit] = torch.stack(samples)
+                print(f"  ✓ Digit {digit}: {len(samples)} samples loaded")
+
+        print("📊 Test samples loaded successfully!\n")
+
+
+class DiscriminatorVisualizationCallback(Callback):
+    """Callback to visualize discriminator predictions on real and fake samples."""
+
+    def __init__(self, num_samples: int = 16) -> None:
+        """
+        Initialize discriminator visualization callback.
+
+        Args:
+            num_samples: Number of samples to visualize (should be even for balanced display)
+        """
+        super().__init__()
+        self.num_samples = num_samples
+
+    def on_validation_epoch_end(
+        self, trainer: L.Trainer, pl_module: L.LightningModule
+    ) -> None:
+        """
+        Visualize discriminator predictions on real and fake samples.
+
+        Args:
+            trainer: Lightning trainer
+            pl_module: Lightning module (should be DiscriminatorDigit5Module)
+        """
+        # Only works with DiscriminatorDigit5Module
+        if not isinstance(pl_module, DiscriminatorDigit5Module):
+            return
+
+        pl_module.eval()
+
+        # Get validation dataloader
+        val_dataloader = trainer.val_dataloaders
+        if val_dataloader is None:
+            return
+
+        # Get a batch from validation loader
+        batch = next(iter(val_dataloader))
+        images, labels = batch
+        images = images.to(pl_module.device)
+        labels = labels.to(pl_module.device)
+
+        # Take first num_samples
+        images = images[: self.num_samples]
+        labels = labels[: self.num_samples]
+
+        # Get discriminator predictions
+        with torch.no_grad():
+            logits = pl_module.discriminator(images)
+            probs = torch.softmax(logits, dim=1)
+            preds = torch.argmax(logits, dim=1)
+
+        # Create visualization
+        images_to_log = []
+
+        for i in range(len(images)):
+            # Get image
+            img = images[i].cpu().squeeze().numpy()
+
+            # Denormalize: img = img * std + mean
+            img_denorm = img * 0.3081 + 0.1307
+            img_uint8 = np.clip(img_denorm * 255, 0, 255).astype(np.uint8)
+
+            # Get prediction info
+            true_label = labels[i].item()
+            pred_label = preds[i].item()
+            prob_fake = probs[i, 0].item()
+            prob_real = probs[i, 1].item()
+
+            # Create caption
+            true_label_str = "Real 5" if true_label == 1 else "Fake non-5"
+            pred_label_str = "Real 5" if pred_label == 1 else "Fake non-5"
+            correct = "✓" if true_label == pred_label else "✗"
+
+            caption = (
+                f"{correct} True: {true_label_str}\n"
+                f"Pred: {pred_label_str}\n"
+                f"P(fake)={prob_fake:.3f} | P(real)={prob_real:.3f}"
+            )
+
+            # Create wandb Image
+            images_to_log.append(wandb.Image(img_uint8, caption=caption))
+
+        # Log to wandb
+        if trainer.logger is not None and hasattr(trainer.logger, "experiment"):
+            trainer.logger.experiment.log(  # type: ignore
+                {
+                    "discriminator_predictions": images_to_log,
                     "epoch": trainer.current_epoch,
                 }
             )

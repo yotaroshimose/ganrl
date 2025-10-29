@@ -148,6 +148,100 @@ def get_filtered_mnist_only5(
     return dataset
 
 
+class GeneratedSamplesDataset(Dataset):
+    """Dataset wrapper for pre-generated samples (e.g., from diffusion model)."""
+
+    def __init__(self, samples: torch.Tensor, label: int = 0) -> None:
+        """
+        Initialize dataset from pre-generated samples.
+
+        Args:
+            samples: Tensor of shape [N, C, H, W] containing generated images
+            label: Label to assign to all samples (default: 0 for "fake")
+        """
+        self.samples = samples
+        self.label = label
+
+    def __len__(self) -> int:
+        """Return the number of samples."""
+        return len(self.samples)
+
+    def __getitem__(self, idx: int) -> Tuple[torch.Tensor, int]:
+        """
+        Get a sample from the dataset.
+
+        Returns:
+            Tuple of (image, label)
+        """
+        return self.samples[idx], self.label
+
+
+class CombinedDataset(Dataset):
+    """Dataset that combines two datasets (e.g., real digit 5 + fake non-5)."""
+
+    def __init__(
+        self,
+        dataset1: Dataset,
+        dataset2: Dataset,
+        balance: bool = True,
+        label1: int | None = None,
+        label2: int | None = None,
+    ) -> None:
+        """
+        Initialize combined dataset.
+
+        Args:
+            dataset1: First dataset (e.g., real digit 5)
+            dataset2: Second dataset (e.g., generated non-5)
+            balance: If True, balance the datasets to have equal size
+            label1: If provided, override labels from dataset1 with this value
+            label2: If provided, override labels from dataset2 with this value
+        """
+        self.dataset1 = dataset1
+        self.dataset2 = dataset2
+        self.len1 = len(dataset1)
+        self.len2 = len(dataset2)
+        self.label1 = label1
+        self.label2 = label2
+
+        if balance:
+            # Use the minimum length to balance
+            self.length = min(self.len1, self.len2) * 2
+        else:
+            self.length = self.len1 + self.len2
+
+    def __len__(self) -> int:
+        """Return the total size of the combined dataset."""
+        return self.length
+
+    def __getitem__(self, idx: int) -> Tuple[torch.Tensor, int]:
+        """
+        Get a sample from the combined dataset.
+
+        Alternates between dataset1 and dataset2.
+
+        Returns:
+            Tuple of (image, label)
+        """
+        # Alternate between datasets
+        if idx % 2 == 0:
+            # Get from dataset1
+            actual_idx = (idx // 2) % self.len1
+            image, label = self.dataset1[actual_idx]
+            # Override label if specified
+            if self.label1 is not None:
+                label = self.label1
+            return image, label
+        else:
+            # Get from dataset2
+            actual_idx = (idx // 2) % self.len2
+            image, label = self.dataset2[actual_idx]
+            # Override label if specified
+            if self.label2 is not None:
+                label = self.label2
+            return image, label
+
+
 def create_dataloader(
     dataset: Dataset, batch_size: int = 64, shuffle: bool = True, num_workers: int = 2
 ) -> DataLoader:

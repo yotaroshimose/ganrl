@@ -53,9 +53,7 @@ def main() -> None:
     diffusion_checkpoint: str = (
         "checkpoints/nomse-diffuse/diffusion-epoch=26-val_loss=0.0274.ckpt"
     )
-    gan_checkpoint: str = (
-        "checkpoints/nomse-gan-digit5/gan-digit5-epoch=70-val_d_acc=0.9703.ckpt"
-    )
+    discriminator_checkpoint: str = "checkpoints/nomse-discriminator-digit5/discriminator-digit5-epoch=47-val_acc=0.9804.ckpt"
 
     # Hyperparameters
     learning_rate: float = 1e-5
@@ -64,7 +62,9 @@ def main() -> None:
     batch_size: int = 128
     t_min: int = 700  # Minimum timestep for noise addition
     t_max: int = 1000  # Maximum timestep for noise addition
-    beta: float = 100.0  # Sigmoid scale parameter
+    beta: float = (
+        100.0  # Sigmoid scale parameter controlling the strength of regularization
+    )
     max_epochs: int = 100
     num_dummy_samples: int = 10000  # Number of "samples" per epoch (increases batches)
 
@@ -82,15 +82,15 @@ def main() -> None:
     print("\nCheckpoints:")
     print("-" * 60)
     print(f"Diffusion model: {diffusion_checkpoint}")
-    print(f"GAN discriminator: {gan_checkpoint}")
+    print(f"Discriminator: {discriminator_checkpoint}")
 
     print("\n" + "=" * 60)
     print("IMPORTANT: This is pure RL training!")
     print("=" * 60)
     print("  - NO real dataset is used")
     print("  - Model generates samples from noise")
-    print("  - GAN discriminator provides reward signal")
-    print("  - Goal: Generate digit 5 that fools discriminator")
+    print("  - Discriminator provides reward signal")
+    print("  - Goal: Generate digit 5 (high discriminator score)")
     print("=" * 60 + "\n")
 
     # Create dummy dataset (RL doesn't need real data)
@@ -120,7 +120,7 @@ def main() -> None:
 
     model = DGPOModule(
         diffusion_checkpoint=diffusion_checkpoint,
-        gan_checkpoint=gan_checkpoint,
+        discriminator_checkpoint=discriminator_checkpoint,
         learning_rate=learning_rate,
         num_sampling_steps=num_sampling_steps,
         batch_size=batch_size,
@@ -187,14 +187,14 @@ def main() -> None:
     print("=" * 60)
     print("\nTRAINING SETUP:")
     print("  Algorithm: DGPO (Denoising Guided Policy Optimization)")
-    print("  Objective: Generate digit 5 that fools GAN discriminator")
+    print("  Objective: Generate digit 5 (maximize discriminator score)")
     print("  Reference model: Frozen pre-trained diffusion (baseline)")
     print("  Online model: Trainable diffusion (policy being optimized)")
-    print("  Reward model: Frozen GAN discriminator")
+    print("  Reward model: Frozen discriminator (real 5 vs non-5)")
     print("  Training: Pure RL (no dataset, only reward signal)")
     print("\nALGORITHM:")
     print("  1. Generate samples (10 steps, fast)")
-    print("  2. Compute reward from discriminator")
+    print("  2. Compute reward from discriminator (P(real | sample))")
     print("  3. Calculate advantage (normalize by group)")
     print("  4. Sample timestep t ∈ [700, 1000)")
     print("  5. Add same noise to all samples")

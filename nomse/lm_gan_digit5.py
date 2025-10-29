@@ -237,10 +237,15 @@ class GANDigit5Module(L.LightningModule):
 
         d_acc = (d_acc_real + d_acc_fake) / 2
 
+        # Compute probability of "real" for digit 5
+        real_probs = torch.softmax(real_logits, dim=1)
+        digit5_prob_real = real_probs[:, 1].mean()  # Probability of class 1 (real)
+
         # Log metrics
         self.log("val_g_loss", g_loss, prog_bar=True)
         self.log("val_d_loss", d_loss, prog_bar=True)
         self.log("val_d_acc", d_acc, prog_bar=True)
+        self.log("val_digit5_prob_real", digit5_prob_real, prog_bar=False)
 
     def configure_optimizers(self) -> tuple[list[torch.optim.Optimizer], list]:
         """

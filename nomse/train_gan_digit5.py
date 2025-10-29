@@ -4,7 +4,12 @@ import lightning as L
 from lightning.pytorch.callbacks import ModelCheckpoint
 from lightning.pytorch.loggers import WandbLogger
 
-from nomse.callbacks import AccuracyThresholdCallback, GANProgressVisualizationCallback, GANVisualizationCallback
+from nomse.callbacks import (
+    AccuracyThresholdCallback,
+    DiscriminatorDigitTestCallback,
+    GANProgressVisualizationCallback,
+    GANVisualizationCallback,
+)
 from nomse.data import create_dataloader, get_filtered_mnist_only5
 from nomse.lm_gan_digit5 import GANDigit5Module
 
@@ -105,6 +110,11 @@ def main() -> None:
     )
     print(f"✓ GANProgressVisualizationCallback (64 samples, every 5 epochs)")
 
+    digit_test_callback = DiscriminatorDigitTestCallback(
+        num_samples_per_digit=100,
+    )
+    print("✓ DiscriminatorDigitTestCallback (tests on all digits 0-9)")
+
     # Setup logger
     wandb_logger = WandbLogger(
         project="system2-nomse",
@@ -124,6 +134,7 @@ def main() -> None:
             accuracy_threshold_callback,
             viz_callback,
             progress_viz_callback,
+            digit_test_callback,
         ],
         logger=wandb_logger,
         accelerator="auto",
