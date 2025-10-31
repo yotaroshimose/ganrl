@@ -176,6 +176,42 @@ class GeneratedSamplesDataset(Dataset):
         return self.samples[idx], self.label
 
 
+class OversampledDataset(Dataset):
+    """Dataset wrapper that oversamples the base dataset by repeating samples."""
+
+    def __init__(self, base_dataset: Dataset, oversample_factor: int = 1) -> None:
+        """
+        Initialize oversampled dataset.
+
+        Args:
+            base_dataset: Base dataset to oversample
+            oversample_factor: Number of times to repeat the dataset (default: 1, no oversampling)
+        """
+        self.base_dataset = base_dataset
+        self.oversample_factor = oversample_factor
+        self.base_length = len(base_dataset)  # type: ignore
+
+    def __len__(self) -> int:
+        """Return the oversampled length."""
+        return self.base_length * self.oversample_factor
+
+    def __getitem__(self, idx: int) -> Tuple[torch.Tensor, int]:
+        """
+        Get a sample from the oversampled dataset.
+
+        Maps the oversampled index back to the base dataset using modulo.
+
+        Args:
+            idx: Index in the oversampled dataset
+
+        Returns:
+            Tuple of (image, label)
+        """
+        # Map oversampled index back to base dataset
+        base_idx = idx % self.base_length
+        return self.base_dataset[base_idx]
+
+
 class CombinedDataset(Dataset):
     """Dataset that combines two datasets (e.g., real digit 5 + fake non-5)."""
 
@@ -199,8 +235,8 @@ class CombinedDataset(Dataset):
         """
         self.dataset1 = dataset1
         self.dataset2 = dataset2
-        self.len1 = len(dataset1)
-        self.len2 = len(dataset2)
+        self.len1 = len(dataset1)  # type: ignore
+        self.len2 = len(dataset2)  # type: ignore
         self.label1 = label1
         self.label2 = label2
 

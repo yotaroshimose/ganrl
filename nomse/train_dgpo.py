@@ -53,7 +53,8 @@ def main() -> None:
     diffusion_checkpoint: str = (
         "checkpoints/nomse-diffuse/diffusion-epoch=26-val_loss=0.0274.ckpt"
     )
-    discriminator_checkpoint: str = "checkpoints/nomse-discriminator-digit5/discriminator-digit5-epoch=47-val_acc=0.9804.ckpt"
+    # discriminator_checkpoint: str = "checkpoints/nomse-discriminator-digit5/discriminator-digit5-epoch=47-val_acc=0.9804.ckpt"
+    discriminator_checkpoint: str = "/root/system2/checkpoints/nomse-discriminator-digit5-20shot/discriminator-digit5-20shot-epoch=23-val_acc=0.9624.ckpt"
 
     # Hyperparameters
     learning_rate: float = 1e-5
@@ -135,14 +136,18 @@ def main() -> None:
     print("Setting up callbacks...")
     print("-" * 60)
 
+    # Save to different directory for 20-shot experiment
     checkpoint_callback = ModelCheckpoint(
-        dirpath="checkpoints/nomse-dgpo/",
-        filename="dgpo-{epoch:02d}-{val_reward:.4f}",
+        dirpath="checkpoints/nomse-dgpo-20shot/",
+        filename="dgpo-20shot-{epoch:02d}-{val_reward:.4f}",
         monitor="val_reward",
         mode="max",  # Maximize reward
         save_top_k=3,
         verbose=True,
     )
+    # OLD SETTINGS (full dataset discriminator):
+    # dirpath="checkpoints/nomse-dgpo/"
+    # filename="dgpo-{epoch:02d}-{val_reward:.4f}"
     print("✓ ModelCheckpoint (saves top 3 by val_reward)")
 
     viz_callback = DGPOVisualizationCallback(
@@ -157,12 +162,14 @@ def main() -> None:
     )
     print("✓ DGPOProgressVisualizationCallback (4x4 grid, every 5 epochs)")
 
-    # Setup logger
+    # Setup logger - 20-SHOT EXPERIMENT
     wandb_logger = WandbLogger(
         project="system2-nomse",
-        name="dgpo-digit5-rl",
+        name="dgpo-digit5-rl-20shot",
         log_model=False,
     )
+    # OLD SETTINGS (full dataset discriminator):
+    # name="dgpo-digit5-rl"
     print("✓ W&B Logger")
 
     # Create trainer
