@@ -34,6 +34,8 @@ class DGPOModule(L.LightningModule):
         t_min: int = 700,
         t_max: int = 1000,
         beta: float = 100.0,
+        beta_schedule: bool = True,
+        beta_min_ratio: float = 0.1,
     ) -> None:
         """
         Initialize DGPO module.
@@ -47,7 +49,9 @@ class DGPOModule(L.LightningModule):
             num_gen_steps: Number of steps for fast generation during training
             t_min: Minimum timestep for noise addition (default: 700)
             t_max: Maximum timestep for noise addition (default: 1000)
-            beta: Temperature parameter for sigmoid scaling (default: 100.0)
+            beta: Initial temperature parameter for sigmoid scaling (default: 100.0)
+            beta_schedule: Enable log-linear beta decay over training (default: True)
+            beta_min_ratio: Minimum beta as ratio of initial beta (default: 0.1 = 10x smaller)
         """
         super().__init__()
         self.save_hyperparameters()
@@ -81,7 +85,9 @@ class DGPOModule(L.LightningModule):
         # Load frozen discriminator as reward function
         print("\n4. Loading discriminator as reward function (FROZEN)...")
         print(f"   Checkpoint: {discriminator_checkpoint}")
-        disc_module = DiscriminatorDigit5Module.load_from_checkpoint(discriminator_checkpoint)
+        disc_module = DiscriminatorDigit5Module.load_from_checkpoint(
+            discriminator_checkpoint
+        )
         self.reward_model = disc_module.discriminator
         self.reward_model.eval()
         self.reward_model.freeze()
@@ -94,7 +100,14 @@ class DGPOModule(L.LightningModule):
         self.num_gen_steps = num_gen_steps
         self.t_min = t_min
         self.t_max = t_max
-        self.beta = beta
+
+        # Beta scheduling parameters
+        self.beta_initial = beta
+        self.beta = beta  # Current beta value
+        self.beta_schedule = beta_schedule
+        self.beta_min_ratio = beta_min_ratio
+        self.beta_min = beta * beta_min_ratio
+        self.total_epochs = None  # Will be set from trainer in setup()
 
         print("\n" + "=" * 60)
         print("DGPO Module Initialized Successfully")
@@ -106,11 +119,54 @@ class DGPOModule(L.LightningModule):
         print(f"  Batch size: {batch_size}")
         print(f"  Timestep range: [{t_min}, {t_max})")
         print(f"  Beta (sigmoid scale): {beta}")
+        if beta_schedule:
+            print("  Beta schedule: ENABLED (log-linear decay per epoch)")
+            print(f"    Initial beta: {beta}")
+            print(f"    Final beta: {self.beta_min:.4f} ({beta_min_ratio}x)")
+            print("    Total epochs will be determined from trainer")
+        else:
+            print("  Beta schedule: DISABLED (constant)")
         print("\nModel Status:")
         print("  Reference model: FROZEN ❄️")
         print("  Online model: TRAINABLE 🔥")
         print("  Reward model: FROZEN ❄️")
         print("=" * 60 + "\n")
+
+    def setup(self, stage: str) -> None:
+        """
+        Called at the beginning of fit, validate, test, or predict.
+        Get total epochs from the trainer.
+        """
+        if stage == "fit" and self.trainer is not None:
+            self.total_epochs = self.trainer.max_epochs
+            if self.beta_schedule and self.total_epochs:
+                print(f"\nBeta schedule initialized: {self.total_epochs} epochs")
+                print(f"  Beta will decay from {self.beta_initial} to {self.beta_min:.4f}")
+
+    def get_beta(self, epoch: int) -> float:
+        """
+        Get current beta value based on log-linear schedule.
+
+        The schedule decays beta from beta_initial to beta_min over total_epochs.
+        Uses exponential (log-linear) interpolation: beta(t) = beta_initial * (beta_min_ratio)^(t/T)
+
+        Args:
+            epoch: Current training epoch
+
+        Returns:
+            Current beta value
+        """
+        if not self.beta_schedule or self.total_epochs is None:
+            return self.beta_initial
+
+        # Clamp epoch to [0, total_epochs]
+        progress = min(epoch / self.total_epochs, 1.0)
+
+        # Log-linear interpolation: beta(t) = beta_initial * (ratio)^progress
+        # This gives exponential decay from beta_initial to beta_min
+        current_beta = self.beta_initial * (self.beta_min_ratio**progress)
+
+        return current_beta
 
     def compute_reward(self, samples: torch.Tensor) -> torch.Tensor:
         """
@@ -177,15 +233,16 @@ class DGPOModule(L.LightningModule):
         Training step for DGPO.
 
         Algorithm:
-        1. Generate samples with online model (fast, 10 steps)
-        2. Compute rewards from discriminator
-        3. Calculate advantage (normalize by mean/std)
-        4. Split into positive/negative samples
-        5. Sample ONE timestep t for entire batch
-        6. Add SAME noise to all samples (forward diffusion)
-        7. Predict noise with online and reference models
-        8. Compute MSE loss with sign flip for negative samples
-        9. Return mean loss
+        1. Update beta based on current epoch (if scheduled)
+        2. Generate samples with online model (fast, 10 steps)
+        3. Compute rewards from discriminator
+        4. Calculate advantage (normalize by mean/std)
+        5. Split into positive/negative samples
+        6. Sample ONE timestep t for entire batch
+        7. Add SAME noise to all samples (forward diffusion)
+        8. Predict noise with online and reference models
+        9. Compute MSE loss with sign flip for negative samples
+        10. Return mean loss
 
         Args:
             batch: Dummy batch from dataloader
@@ -194,7 +251,10 @@ class DGPOModule(L.LightningModule):
         Returns:
             Loss tensor
         """
-        # 1. Get batch size (group size)
+        # 1. Update beta based on current epoch
+        self.beta = self.get_beta(self.current_epoch)
+
+        # 2. Get batch size (group size)
         if isinstance(batch, torch.Tensor):
             batch_size = batch.size(0)
         else:
@@ -256,28 +316,22 @@ class DGPOModule(L.LightningModule):
         # positive_mask already computed above (advantage > 0)
         negative_mask = advantage <= 0
 
-        # Compute log-sigmoid for positive samples
         positive_scaled = scaled_diff[positive_mask]
-        positive_log_sigmoid = torch.log(torch.sigmoid(positive_scaled))
-        positive_sum = positive_log_sigmoid.sum()
-
-        # Compute log-sigmoid for negative samples
         negative_scaled = scaled_diff[negative_mask]
-        negative_log_sigmoid = torch.log(torch.sigmoid(negative_scaled))
-        negative_sum = negative_log_sigmoid.sum()
 
-        # Final loss (normalized by batch size)
-        loss = (positive_sum - negative_sum) / batch_size
+        # Use logsigmoid for numerical stability (avoids log(0) issues)
+        # Equivalent to: -log(sigmoid(x)) = logsigmoid(-x)
+        loss = (
+            -F.logsigmoid(-self.beta * (positive_scaled.sum() - negative_scaled.sum()))
+            / batch_size
+        )
 
         # Logging
         self.log("train_loss", loss, prog_bar=True)
         self.log("train_reward", rewards.mean(), prog_bar=True)
+        self.log("train_beta", self.beta, prog_bar=True)
         self.log("train_reward_std", rewards.std(), prog_bar=False)
-        self.log("train_advantage_mean", advantage.mean(), prog_bar=False)
-        self.log("train_advantage_weight_mean", advantage_weight.mean(), prog_bar=False)
         self.log("train_positive_ratio", positive_mask.float().mean(), prog_bar=False)
-        self.log("train_positive_sum", positive_sum, prog_bar=False)
-        self.log("train_negative_sum", negative_sum, prog_bar=False)
         self.log("train_online_mse", online_mse.mean(), prog_bar=False)
         self.log("train_reference_mse", reference_mse.mean(), prog_bar=False)
         self.log("train_mse_diff_mean", mse_diff.mean(), prog_bar=False)

@@ -7,10 +7,10 @@ from lightning.pytorch.callbacks import Callback
 
 import wandb
 from nomse.lm import GANModule
-from nomse.lm_flow import FlowMatchingModule
-from nomse.lm_diffuse import DiffusionModule
 from nomse.lm_dgpo import DGPOModule
+from nomse.lm_diffuse import DiffusionModule
 from nomse.lm_discriminator_digit5 import DiscriminatorDigit5Module
+from nomse.lm_flow import FlowMatchingModule
 
 
 class GANVisualizationCallback(Callback):
@@ -48,7 +48,11 @@ class GANVisualizationCallback(Callback):
             # GAN module
             if self.noise is None or not self.fixed_noise:
                 self.noise = torch.randn(
-                    self.num_samples, pl_module.latent_dim, 1, 1, device=pl_module.device
+                    self.num_samples,
+                    pl_module.latent_dim,
+                    1,
+                    1,
+                    device=pl_module.device,
                 )
             with torch.no_grad():
                 fake_images: torch.Tensor = pl_module.generator(self.noise)
@@ -56,8 +60,7 @@ class GANVisualizationCallback(Callback):
             # Flow Matching or Diffusion module
             with torch.no_grad():
                 fake_images: torch.Tensor = pl_module(
-                    shape=(self.num_samples, 1, 28, 28),
-                    device=pl_module.device
+                    shape=(self.num_samples, 1, 28, 28), device=pl_module.device
                 )
         else:
             return
@@ -174,7 +177,11 @@ class GANProgressVisualizationCallback(Callback):
             # GAN module
             if self.noise is None:
                 self.noise = torch.randn(
-                    self.num_samples, pl_module.latent_dim, 1, 1, device=pl_module.device
+                    self.num_samples,
+                    pl_module.latent_dim,
+                    1,
+                    1,
+                    device=pl_module.device,
                 )
             with torch.no_grad():
                 fake_images: torch.Tensor = pl_module.generator(self.noise)
@@ -182,8 +189,7 @@ class GANProgressVisualizationCallback(Callback):
             # Flow Matching or Diffusion module
             with torch.no_grad():
                 fake_images: torch.Tensor = pl_module(
-                    shape=(self.num_samples, 1, 28, 28),
-                    device=pl_module.device
+                    shape=(self.num_samples, 1, 28, 28), device=pl_module.device
                 )
         else:
             return
@@ -196,7 +202,9 @@ class GANProgressVisualizationCallback(Callback):
         # Convert to [0, 255] based on model type
         if isinstance(pl_module, GANModule):
             # GAN output: [-1, 1] (tanh)
-            fake_images_np = ((fake_images_np + 1) * 127.5).clip(0, 255).astype(np.uint8)
+            fake_images_np = (
+                ((fake_images_np + 1) * 127.5).clip(0, 255).astype(np.uint8)
+            )
         else:
             # Flow matching / Diffusion output: normalized like MNIST
             fake_images_np = fake_images_np * 0.3081 + 0.1307
@@ -240,7 +248,9 @@ class AccuracyThresholdCallback(Callback):
         self.threshold = threshold
         self.metric = metric
 
-    def on_validation_end(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
+    def on_validation_end(
+        self, trainer: L.Trainer, pl_module: L.LightningModule
+    ) -> None:
         """
         Check if validation accuracy reached threshold and stop training.
 
@@ -255,7 +265,7 @@ class AccuracyThresholdCallback(Callback):
             # Check if threshold reached
             if current_value >= self.threshold:
                 print("\n" + "=" * 60)
-                print(f"🎯 ACCURACY THRESHOLD REACHED!")
+                print("🎯 ACCURACY THRESHOLD REACHED!")
                 print(f"   {self.metric} = {current_value:.4f} >= {self.threshold:.4f}")
                 print(f"   Stopping training at epoch {trainer.current_epoch}")
                 print("=" * 60 + "\n")
@@ -317,7 +327,9 @@ class DGPOVisualizationCallback(Callback):
 
         reference_images_np = reference_samples.cpu().squeeze(1).numpy()
         reference_images_np = reference_images_np * 0.3081 + 0.1307
-        reference_images_np = np.clip(reference_images_np * 255, 0, 255).astype(np.uint8)
+        reference_images_np = np.clip(reference_images_np * 255, 0, 255).astype(
+            np.uint8
+        )
 
         online_rewards_np = online_rewards.cpu().numpy()
         reference_rewards_np = reference_rewards.cpu().numpy()
@@ -330,13 +342,13 @@ class DGPOVisualizationCallback(Callback):
             online_images_to_log.append(
                 wandb.Image(
                     online_images_np[i],
-                    caption=f"Online #{i+1} | R={online_rewards_np[i]:.3f}",
+                    caption=f"Online #{i + 1} | R={online_rewards_np[i]:.3f}",
                 )
             )
             reference_images_to_log.append(
                 wandb.Image(
                     reference_images_np[i],
-                    caption=f"Reference #{i+1} | R={reference_rewards_np[i]:.3f}",
+                    caption=f"Reference #{i + 1} | R={reference_rewards_np[i]:.3f}",
                 )
             )
 
@@ -418,7 +430,9 @@ class DGPOProgressVisualizationCallback(Callback):
 
         reference_images_np = reference_samples.cpu().squeeze(1).numpy()
         reference_images_np = reference_images_np * 0.3081 + 0.1307
-        reference_images_np = np.clip(reference_images_np * 255, 0, 255).astype(np.uint8)
+        reference_images_np = np.clip(reference_images_np * 255, 0, 255).astype(
+            np.uint8
+        )
 
         # Create grid for online model
         online_rows = []
@@ -431,10 +445,14 @@ class DGPOProgressVisualizationCallback(Callback):
         # Create grid for reference model
         reference_rows = []
         for i in range(self.grid_size):
-            row_images = reference_images_np[i * self.grid_size : (i + 1) * self.grid_size]
+            row_images = reference_images_np[
+                i * self.grid_size : (i + 1) * self.grid_size
+            ]
             row = np.concatenate(row_images, axis=1)  # Concatenate horizontally
             reference_rows.append(row)
-        reference_grid = np.concatenate(reference_rows, axis=0)  # Concatenate vertically
+        reference_grid = np.concatenate(
+            reference_rows, axis=0
+        )  # Concatenate vertically
 
         # Log to wandb
         if trainer.logger is not None and hasattr(trainer.logger, "experiment"):
@@ -482,6 +500,7 @@ class DiscriminatorDigitTestCallback(Callback):
         """
         # Only works with GANDigit5Module
         from nomse.lm_gan_digit5 import GANDigit5Module
+
         if not isinstance(pl_module, GANDigit5Module):
             return
 
@@ -516,16 +535,18 @@ class DiscriminatorDigitTestCallback(Callback):
                 classified_as_real = (preds == 1).float().mean().item()
 
                 digit_results[digit] = {
-                    'prob_real': prob_real,
-                    'prob_fake': prob_fake,
-                    'classified_as_real': classified_as_real,
+                    "prob_real": prob_real,
+                    "prob_fake": prob_fake,
+                    "classified_as_real": classified_as_real,
                 }
 
         # Find which non-5 digit has highest "real" probability
         non5_digits = [d for d in range(10) if d != 5 and d in digit_results]
         if non5_digits:
-            max_confused_digit = max(non5_digits, key=lambda d: digit_results[d]['prob_real'])
-            max_confusion_prob = digit_results[max_confused_digit]['prob_real']
+            max_confused_digit = max(
+                non5_digits, key=lambda d: digit_results[d]["prob_real"]
+            )
+            max_confusion_prob = digit_results[max_confused_digit]["prob_real"]
         else:
             max_confused_digit = -1
             max_confusion_prob = 0.0
@@ -540,9 +561,15 @@ class DiscriminatorDigitTestCallback(Callback):
 
             # Log per-digit metrics
             for digit, results in digit_results.items():
-                log_dict[f"discriminator_test/digit_{digit}_prob_real"] = results['prob_real']
-                log_dict[f"discriminator_test/digit_{digit}_prob_fake"] = results['prob_fake']
-                log_dict[f"discriminator_test/digit_{digit}_classified_as_real"] = results['classified_as_real']
+                log_dict[f"discriminator_test/digit_{digit}_prob_real"] = results[
+                    "prob_real"
+                ]
+                log_dict[f"discriminator_test/digit_{digit}_prob_fake"] = results[
+                    "prob_fake"
+                ]
+                log_dict[f"discriminator_test/digit_{digit}_classified_as_real"] = (
+                    results["classified_as_real"]
+                )
 
             trainer.logger.experiment.log(log_dict)  # type: ignore
 
@@ -554,15 +581,19 @@ class DiscriminatorDigitTestCallback(Callback):
             for digit in sorted(digit_results.keys()):
                 results = digit_results[digit]
                 marker = " ⭐ TARGET" if digit == 5 else ""
-                if digit != 5 and results['prob_real'] > 0.5:
+                if digit != 5 and results["prob_real"] > 0.5:
                     marker = " ⚠️ CONFUSED!"
-                print(f"Digit {digit}: P(real)={results['prob_real']:.4f}, "
-                      f"P(fake)={results['prob_fake']:.4f}, "
-                      f"Classified as real: {results['classified_as_real']*100:.1f}%{marker}")
+                print(
+                    f"Digit {digit}: P(real)={results['prob_real']:.4f}, "
+                    f"P(fake)={results['prob_fake']:.4f}, "
+                    f"Classified as real: {results['classified_as_real'] * 100:.1f}%{marker}"
+                )
             print("=" * 60)
             if max_confused_digit != -1 and max_confused_digit != 5:
-                print(f"⚠️  Most confused non-5 digit: {max_confused_digit} "
-                      f"(P(real)={max_confusion_prob:.4f})")
+                print(
+                    f"⚠️  Most confused non-5 digit: {max_confused_digit} "
+                    f"(P(real)={max_confusion_prob:.4f})"
+                )
                 print("=" * 60)
             print()
 
@@ -574,16 +605,12 @@ class DiscriminatorDigitTestCallback(Callback):
 
         print("\n📊 Loading test samples for all digits (0-9)...")
 
-        transform = transforms.Compose([
-            transforms.ToTensor(),
-            transforms.Normalize((0.1307,), (0.3081,))
-        ])
+        transform = transforms.Compose(
+            [transforms.ToTensor(), transforms.Normalize((0.1307,), (0.3081,))]
+        )
 
         mnist_test = datasets.MNIST(
-            root='./data',
-            train=False,
-            download=True,
-            transform=transform
+            root="./data", train=False, download=True, transform=transform
         )
 
         # Collect samples per digit
@@ -591,12 +618,14 @@ class DiscriminatorDigitTestCallback(Callback):
 
         for img, label in mnist_test:
             label_int = label.item() if isinstance(label, torch.Tensor) else label
-            if len(digit_samples_list[label_int]) < self.num_samples_per_digit:
-                digit_samples_list[label_int].append(img)
+            if len(digit_samples_list[label_int]) < self.num_samples_per_digit:  # type: ignore
+                digit_samples_list[label_int].append(img)  # type: ignore
 
             # Check if we have enough samples for all digits
-            if all(len(samples) >= self.num_samples_per_digit
-                   for samples in digit_samples_list.values()):
+            if all(
+                len(samples) >= self.num_samples_per_digit
+                for samples in digit_samples_list.values()
+            ):
                 break
 
         # Convert to tensors

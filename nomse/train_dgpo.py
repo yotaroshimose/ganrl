@@ -59,11 +59,11 @@ def main() -> None:
     learning_rate: float = 1e-5
     num_sampling_steps: int = 250  # For validation (high quality)
     num_gen_steps: int = 10  # For training (fast generation)
-    batch_size: int = 128
+    batch_size: int = 256
     t_min: int = 700  # Minimum timestep for noise addition
     t_max: int = 1000  # Maximum timestep for noise addition
     beta: float = (
-        100.0  # Sigmoid scale parameter controlling the strength of regularization
+        10.0  # Sigmoid scale parameter controlling the strength of regularization
     )
     max_epochs: int = 100
     num_dummy_samples: int = 10000  # Number of "samples" per epoch (increases batches)
@@ -146,9 +146,9 @@ def main() -> None:
     print("✓ ModelCheckpoint (saves top 3 by val_reward)")
 
     viz_callback = DGPOVisualizationCallback(
-        num_samples=16,
+        num_samples=9,
     )
-    print("✓ DGPOVisualizationCallback (16 samples each epoch)")
+    print("✓ DGPOVisualizationCallback (9 samples each epoch)")
 
     progress_viz_callback = DGPOProgressVisualizationCallback(
         num_samples=16,
